@@ -1,0 +1,491 @@
+<script>
+  // ====== CLIENT CONTROLLER & ASYNC RPC WRAPPER ====== //
+
+  // ------------------------------------------------ DIAGNOSTICS (first) ----
+  //
+  // Installed before anything else deliberately. An exception thrown while the
+  // page is booting is the single hardest failure to diagnose remotely, and it
+  // is the one that produces the classic Quickli failure: an app that loads,
+  // looks completely correct, and shows nothing.
+  //
+  // A real instance of that: a dashboard whose data was present in the served
+  // HTML, whose headers matched, whose table component was on the page, and
+  // whose server self-test reported 14/14 passing. The render threw and the
+  // exception was swallowed by a catch that only raised a toast. Every gate was
+  // green. Nothing recorded the one fact that mattered.
+  //
+  // Bounded arrays -- an unbounded error log on a page in a reload loop is its
+  // own outage.
+  const QK_DIAG = {
+    errors: [],       // uncaught exceptions and rejected promises
+    rpc: [],          // every callServer() round trip
+    MAX: 25,
+    started: Date.now()
+  };
+
+  function qkRecord_(bucket, entry) {
+    try {
+      entry.t = Date.now() - QK_DIAG.started;
+      bucket.push(entry);
+      if (bucket.length > QK_DIAG.MAX) bucket.shift();
+    } catch (ignored) { /* diagnostics must never break the app */ }
+  }
+
+  window.addEventListener('error', function(ev) {
+    qkRecord_(QK_DIAG.errors, {
+      kind: 'uncaught',
+      message: (ev && ev.message) || 'unknown',
+      source: (ev && ev.filename ? ev.filename : '') +
+              (ev && ev.lineno ? ':' + ev.lineno : ''),
+      stack: (ev && ev.error && ev.error.stack) || ''
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(ev) {
+    var r = ev && ev.reason;
+    qkRecord_(QK_DIAG.errors, {
+      kind: 'unhandled-rejection',
+      message: (r && r.message) || String(r),
+      source: '',
+      stack: (r && r.stack) || ''
+    });
+  });
+
+  let activeDataset = { headers: [], records: [] };
+
+  // Which record the details drawer is currently editing, or null when closed.
+  // Held here rather than read back out of the DOM so that saving cannot
+  // target a different row than the one the drawer was opened for.
+  let drawerRecordId = null;
+
+  /**
+   * Escape untrusted text before it goes into innerHTML.
+   *
+   * Every value rendered by a CAAT app comes from a spreadsheet, which is
+   * arbitrary user input. Without this, a cell containing "<" silently corrupts
+   * the table and a cell containing an <img onerror=...> executes. Sheet data is
+   * NEVER trusted. Use this at every interpolation site.
+   */
+  function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast(message, isError = false) {
+    const toast = document.createElement('div');
+    toast.className = 'toast' + (isError ? ' toast-error' : '');
+    var ICON_OK = '<svg class="qk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+    var ICON_ERR = '<svg class="qk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>';
+    // No emoji, ever: they render differently per-OS, are unreadable to
+    // screen readers, and Gate 0 fails the build on them.
+    toast.innerHTML = `<span>${isError ? ICON_ERR : ICON_OK}</span><span>${escapeHtml(message)}</span>`;
+    document.body.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      setTimeout(() => toast.remove(), 300);
+    }, 3000);
+  }
+
+  // ---------------------------------------------------------------- RPC ----
+
+  // google.script.run has NO client-side timeout. If the server hangs, or the
+  // 6-minute execution cap is hit, neither handler is ever invoked and the UI
+  // spins forever with no error and nothing in the console. Racing the call
+  // against a timer is the only way to guarantee the promise settles.
+  const RPC_TIMEOUT_MS = 45000;
+
+  /**
+   * Promise wrapper around google.script.run.
+   *
+   *   const data = await callServer('fetchRecords', 'Data');
+   *
+   * TYPES THAT CROSS THIS BOUNDARY ARE RESTRICTED. Apps Script serializes the
+   * arguments and the return value, and several things fail SILENTLY rather
+   * than throwing:
+   *   - Date objects are NOT legal. Send ISO strings and parse on receipt.
+   *   - Functions, DOM nodes and circular references are rejected.
+   *   - undefined becomes null inside arrays, and is dropped from object keys.
+   * When a call mysteriously never returns, this list is the first thing to
+   * check.
+   */
+  function callServer(fnName, ...args) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const t0 = Date.now();
+
+      // Shape, never contents. The console has to be safe to screenshot into a
+      // bug report, so nothing here may carry a cell value.
+      const describe = function(res) {
+        if (res === null || res === undefined) return String(res);
+        if (Array.isArray(res)) return 'array[' + res.length + ']';
+        if (typeof res === 'object') {
+          if (Array.isArray(res.records)) {
+            return 'records[' + res.records.length + '] headers[' +
+                   ((res.headers && res.headers.length) || 0) + ']';
+          }
+          return 'object{' + Object.keys(res).length + '}';
+        }
+        return typeof res;
+      };
+
+      const finish = function(ok, note) {
+        qkRecord_(QK_DIAG.rpc, {
+          fn: fnName,
+          args: args.length,
+          ms: Date.now() - t0,
+          ok: ok,
+          note: note
+        });
+      };
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        finish(false, 'timeout');
+        reject(new Error(fnName + ' timed out after ' +
+                         (RPC_TIMEOUT_MS / 1000) + 's'));
+      }, RPC_TIMEOUT_MS);
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          finish(true, describe(res));
+          resolve(res);
+        })
+        .withFailureHandler(function(err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          finish(false, String((err && err.message) || err));
+          reject(err instanceof Error ? err : new Error(String(err && err.message || err)));
+        })[fnName](...args);
+    });
+  }
+
+  /**
+   * Load the grid.
+   *
+   * Uses the server-rendered payload for the FIRST paint when one is present
+   * (see the hydration block in Index.html). The default Apps Script pattern --
+   * render a spinner, then call back to a server that already had the data --
+   * adds a full cold-start round trip to every single page load for no reason.
+   */
+  async function loadTableData(tabName = 'Data', opts = {}) {
+    try {
+      let response;
+
+      if (!opts.force && window.__INITIAL_DATA__) {
+        response = window.__INITIAL_DATA__;
+        // Consume it once. A later refresh must hit the server, or the user
+        // stares at a stale grid and concludes the app is broken.
+        window.__INITIAL_DATA__ = null;
+      } else {
+        // opts.bustCache must reach the SERVER. Skipping only the client's
+        // hydration payload still lets the server answer from its own cache,
+        // so a Refresh button would make a full round trip and return byte
+        // identical data -- which reads as "the app is ignoring me", a worse
+        // outcome than simply being slow.
+        response = await callServer('fetchRecords', tabName, !!opts.bustCache);
+      }
+
+      if (response && response.error) {
+        showToast(response.error, true);
+        return;
+      }
+      activeDataset = response;
+      renderTable(response);
+      populateBulkEditFields(response.headers);
+    } catch (err) {
+      showToast('Failed to fetch data: ' + (err && err.message || err), true);
+    }
+  }
+
+  function renderTable(data) {
+    const thead = document.getElementById('mainTableHead');
+    const tbody = document.getElementById('mainTableBody');
+    if (!thead || !tbody) return;
+
+    try {
+      thead.innerHTML = `<tr>${data.headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}<th>Actions</th></tr>`;
+
+      const count = document.getElementById('tableRowCount');
+      if (count) count.textContent = data.records.length + ' rows';
+
+      // KPI tiles. These are optional -- a view is free not to have them -- so
+      // every lookup is guarded. They were previously never written to at all,
+      // which is why every generated dashboard showed a permanent "-".
+      const kTotal = document.getElementById('kpiTotalRecords');
+      if (kTotal) kTotal.textContent = data.records.length;
+      const kTab = document.getElementById('kpiSourceTab');
+      if (kTab) kTab.textContent = data.tab || 'default';
+
+      // A zero-row result is a legitimate outcome, not a silent one. Rendering
+      // nothing here is indistinguishable from a crash to the person looking at
+      // it, and that ambiguity has cost real debugging time.
+      if (!data.records || !data.records.length) {
+        tbody.innerHTML = `<tr><td colspan="${(data.headers ? data.headers.length : 0) + 1}">
+          <div class="qk-empty">
+            <div class="qk-empty-title">No records to show</div>
+            <div style="font-size:12px">The source tab resolved and returned 0 rows.</div>
+          </div></td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.records.map(row => {
+        const id = escapeHtml(row[data.headers[0]]);
+        return `
+        <tr data-id="${id}">
+          ${data.headers.map(h => `<td>${escapeHtml(row[h] === '' || row[h] == null ? '-' : row[h])}</td>`).join('')}
+          <td>
+            <button onclick="editSingleRow('${id}')" class="qk-btn" style="padding:2px 8px;font-size:12px">Edit</button>
+          </td>
+        </tr>
+      `;
+      }).join('');
+    } catch (renderErr) {
+      qkRecord_(QK_DIAG.errors, {
+        kind: 'renderTable-error',
+        message: (renderErr && renderErr.message) || String(renderErr),
+        stack: (renderErr && renderErr.stack) || ''
+      });
+      tbody.innerHTML = `<tr><td colspan="99">
+        <div class="qk-empty" style="border-color:var(--g-red)">
+          <div class="qk-empty-title" style="color:var(--g-red)">Table render error</div>
+          <div style="font-size:12px;color:var(--text-muted)">${escapeHtml(renderErr && renderErr.message || renderErr)}</div>
+          <div style="font-size:11px;margin-top:6px;color:var(--text-muted)">Press Ctrl+Shift+D for diagnostics</div>
+        </div></td></tr>`;
+    }
+  }
+
+  function filterTableData() {
+    const query = document.getElementById('tableSearchInput').value.toLowerCase();
+    const rows = document.querySelectorAll('#mainTableBody tr');
+    rows.forEach(r => {
+      r.style.display = r.textContent.toLowerCase().includes(query) ? '' : 'none';
+    });
+  }
+
+  function openBulkEditModal() {
+    const modal = document.getElementById('bulkEditModal');
+    if (modal) {
+      modal.classList.add('open');
+    }
+  }
+
+  function closeBulkEditModal() {
+    const modal = document.getElementById('bulkEditModal');
+    if (modal) {
+      modal.classList.remove('open');
+    }
+  }
+
+  function populateBulkEditFields(headers) {
+    const select = document.getElementById('bulkTargetField');
+    if (select) {
+      select.innerHTML = headers.slice(1).map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join('');
+    }
+  }
+
+  // ------------------------------------------------------- row actions ----
+  //
+  // These five were referenced from onclick in DataTable, BulkEditModal and
+  // Drawer for several releases while being defined nowhere, so a freshly
+  // scaffolded app shipped with a Refresh button, an Edit button on every row
+  // and an Apply batch update button that all did nothing. No gate saw it:
+  // Gate 0's undefined-symbol check covers the SERVER global scope only.
+  // Gate 0 now checks client handlers too -- see structure_check.py 4g.
+
+  /** Re-read from the sheet, bypassing both the hydration payload and the
+   *  server cache. `force` alone is not enough: it skips the client's
+   *  first-paint payload but the server would still answer from its own
+   *  cache, so the button does a full round trip and returns identical data.
+   *  That is worse than a slow refresh -- the control appears to ignore you. */
+  async function refreshCurrentTable() {
+    const tab = (activeDataset && activeDataset.tab) || 'Data';
+    await loadTableData(tab, { force: true, bustCache: true });
+    showToast('Refreshed: ' + ((activeDataset && activeDataset.records.length) || 0) + ' records');
+  }
+
+  /** Cheap fingerprint of a payload: row count plus the joined header row.
+   *  Enough to detect an added, removed or renamed column and any change in
+   *  row count, which is what a sheet edit almost always looks like. */
+  function datasetFingerprint(d) {
+    if (!d || !d.records) return '';
+    return d.records.length + '|' + (d.headers || []).join('\u0001');
+  }
+
+  /** Background revalidation, called on tab refocus. Silent by design.
+   *
+   *  Compares before redrawing. Rebuilding the grid on every tab switch would
+   *  look like a bug even when the data is perfectly correct, and a toast
+   *  announcing "no changes" trains people to ignore toasts. */
+  async function revalidateTableData() {
+    const tab = (activeDataset && activeDataset.tab) || 'Data';
+    const before = datasetFingerprint(activeDataset);
+    try {
+      const fresh = await callServer('fetchRecords', tab, true);
+      if (!fresh || fresh.error) return;          // stay quiet; not user-initiated
+      if (datasetFingerprint(fresh) === before) return;
+
+      const delta = fresh.records.length - ((activeDataset && activeDataset.records.length) || 0);
+      activeDataset = fresh;
+      renderTable(fresh);
+      populateBulkEditFields(fresh.headers);
+      showToast(delta > 0 ? 'Registry updated: ' + delta + ' new record(s)'
+                          : 'Registry updated');
+    } catch (err) {
+      // A failed background check is not worth interrupting anyone over. The
+      // Refresh button remains the explicit path, and it does report failures.
+      qkRecord_('revalidate failed: ' + (err && err.message || err));
+    }
+  }
+
+  /** Open the drawer for one record.
+   *  Degrades to a toast rather than throwing when Drawer.html is not on the
+   *  page, since the drawer is an optional component a view may not mount. */
+  function editSingleRow(id) {
+    if (!activeDataset) return;
+    const drawer = document.getElementById('detailsDrawer');
+    const body = document.getElementById('drawerBody');
+    if (!drawer || !body) {
+      showToast('Details drawer is not included on this page.', true);
+      return;
+    }
+
+    const idField = activeDataset.headers[0];
+    const row = activeDataset.records.find(r => String(r[idField]) === String(id));
+    if (!row) { showToast('Record not found: ' + id, true); return; }
+
+    drawerRecordId = id;
+    const title = document.getElementById('drawerTitle');
+    if (title) title.textContent = String(row[idField]);
+
+    // The ID column is rendered read-only. Editing a record's key does not
+    // rename it -- updateRecord resolves the row BY that key, so a changed ID
+    // matches nothing and the edit silently applies to no row at all.
+    body.innerHTML = activeDataset.headers.map(function(h) {
+      const locked = (h === idField);
+      return `
+        <div style="margin-bottom:16px">
+          <label class="qk-label" style="display:block;margin-bottom:4px"
+                 for="drawerField_${escapeHtml(h)}">${escapeHtml(h)}${locked ? ' (key)' : ''}</label>
+          <input id="drawerField_${escapeHtml(h)}" class="qk-input"
+                 data-field="${escapeHtml(h)}"
+                 value="${escapeHtml(row[h] == null ? '' : row[h])}"
+                 ${locked ? 'readonly style="background:var(--surface-sunk)"' : ''}>
+        </div>`;
+    }).join('');
+
+    drawer.classList.add('open');
+    const overlay = document.getElementById('detailsDrawerOverlay');
+    if (overlay) overlay.classList.add('open');
+  }
+
+  function closeDetailsDrawer() {
+    drawerRecordId = null;
+    const drawer = document.getElementById('detailsDrawer');
+    const overlay = document.getElementById('detailsDrawerOverlay');
+    if (drawer) drawer.classList.remove('open');
+    if (overlay) overlay.classList.remove('open');
+  }
+
+  /** Save the drawer. Sends only fields whose value actually changed, so an
+   *  open-and-close does not rewrite every column and flood Activity_Log. */
+  async function saveDrawerEdits() {
+    if (!activeDataset || drawerRecordId == null) return;
+    const btn = document.getElementById('drawerSaveBtn');
+    const idField = activeDataset.headers[0];
+    const original = activeDataset.records.find(
+      r => String(r[idField]) === String(drawerRecordId)) || {};
+
+    const updates = {};
+    document.querySelectorAll('#drawerBody input[data-field]').forEach(function(el) {
+      const f = el.getAttribute('data-field');
+      if (f === idField) return;
+      const was = original[f] == null ? '' : String(original[f]);
+      if (el.value !== was) updates[f] = el.value;
+    });
+
+    if (!Object.keys(updates).length) { closeDetailsDrawer(); return; }
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    try {
+      const res = await callServer('updateRecord', activeDataset.tab || 'Data',
+                                   idField, drawerRecordId, updates);
+      if (!res || !res.success) {
+        showToast((res && res.error) || 'Save failed', true);
+        return;
+      }
+      showToast('Saved ' + Object.keys(updates).length + ' field(s)');
+      closeDetailsDrawer();
+      await loadTableData(activeDataset.tab || 'Data', { force: true, bustCache: true });
+    } catch (err) {
+      showToast('Save failed: ' + (err && err.message || err), true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Save changes'; }
+    }
+  }
+
+  /** Apply one field change across the rows currently VISIBLE.
+   *  Scoping to visible rows is deliberate. A batch write that silently
+   *  reaches rows hidden behind a filter is the fastest way to wreck a sheet,
+   *  and the user has no way to see that it happened. */
+  async function applyBulkEdit() {
+    if (!activeDataset) return;
+    const field = document.getElementById('bulkTargetField');
+    const input = document.getElementById('bulkValueInput');
+    if (!field || !input) return;
+
+    const checked = document.querySelector('input[name="bulkActionType"]:checked');
+    const mode = checked ? checked.value : 'SET';
+    const idField = activeDataset.headers[0];
+
+    const visible = Array.from(document.querySelectorAll('#mainTableBody tr'))
+      .filter(r => r.style.display !== 'none' && r.dataset.id)
+      .map(r => r.dataset.id);
+
+    if (!visible.length) { showToast('No visible rows to update.', true); return; }
+    if (!confirm('Update ' + field.value + ' on ' + visible.length + ' visible row(s)?')) return;
+
+    const byId = {};
+    activeDataset.records.forEach(r => { byId[String(r[idField])] = r; });
+
+    const batch = [];
+    for (const id of visible) {
+      let value = input.value;
+      if (mode === 'DELTA') {
+        // Skip rows the delta cannot apply to rather than writing NaN over a
+        // value that was previously fine.
+        const cur = parseFloat(byId[id] && byId[id][field.value]);
+        const d = parseFloat(input.value);
+        if (isNaN(cur) || isNaN(d)) continue;
+        value = cur + d;
+      }
+      batch.push({ id: id, fields: { [field.value]: value } });
+    }
+
+    if (!batch.length) { showToast('No rows had a numeric value to adjust.', true); return; }
+
+    try {
+      const res = await callServer('bulkUpdate', activeDataset.tab || 'Data', idField, batch);
+      if (!res || !res.success) {
+        showToast((res && res.error) || 'Bulk update failed', true);
+        return;
+      }
+      showToast('Updated ' + res.applied + ' row(s)' +
+                (res.missed && res.missed.length ? ', ' + res.missed.length + ' not found' : ''));
+      closeBulkEditModal();
+      await loadTableData(activeDataset.tab || 'Data', { force: true, bustCache: true });
+    } catch (err) {
+      showToast('Bulk update failed: ' + (err && err.message || err), true);
+    }
+  }
+</script>
+

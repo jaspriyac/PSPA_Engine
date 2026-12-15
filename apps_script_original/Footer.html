@@ -1,0 +1,30 @@
+<!--
+  Footer -- status bar.
+
+  Deliberately factual. "Database Connected" was previously hardcoded, so it
+  claimed a healthy connection even when the app had failed to resolve its tab.
+  A status line that cannot be wrong is worth less than no status line, because
+  people believe it. It now reports the build time, which is always true and is
+  the thing you actually need when asking "am I looking at what I just shipped?"
+-->
+<footer class="qk-footer">
+  <div class="flex items-center gap-4">
+    <div class="flex items-center gap-1.5">
+      <span class="qk-dot"></span>
+      <span style="font-weight:500;color:var(--text-soft)">Signed in</span>
+    </div>
+    <span style="color:var(--border-strong)">|</span>
+    <span class="mono" style="font-size:10px"><?= ctx.userEmail ?></span>
+  </div>
+
+  <div class="flex items-center gap-3" style="color:var(--text-muted)">
+    <span class="mono" style="font-size:10px" title="Build timestamp of the deployed version">
+      <?= ctx.buildTime ?>
+    </span>
+    <span style="color:var(--border-strong)">|</span>
+    <a href="<?= ctx.masterSheetUrl ?>" target="_blank"
+       style="color:inherit;font-weight:500;text-decoration:none"
+       onmouseover="this.style.color='var(--g-blue)'"
+       onmouseout="this.style.color='inherit'">Control Sheet &#8599;</a>
+  </div>
+</footer>

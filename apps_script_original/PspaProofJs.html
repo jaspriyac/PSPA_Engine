@@ -1,0 +1,75 @@
+<script>
+  /* PSPA dashboard client, part 2: Proof & Methods and Insights & Personas (whole-period results). */
+  function renderProof() {
+    var d = PSPA.data, c = pspaC();
+    el('summaryTbl').innerHTML = '<thead><tr><th>Check</th><th>Result</th><th>Status</th></tr></thead><tbody>' +
+      d.summary.map(function(r) {
+        var col = r.status === 'PASS' ? c.ok : c.warn;
+        return '<tr><td class="wrap">' + e(r.check) + '</td><td class="wrap tabular-nums">' + e(r.result) + '</td><td><span class="chip" style="color:' + col + ';border-color:' + col + '">' + e(r.status) + '</span></td></tr>';
+      }).join('') + '</tbody>';
+    var bt = d.backtest, tierCol = [c.err, c.warn, c.ok];
+    var metrics = [['2018 defect rate', 'odr_2018_pct', true], ['2018 late dispatch', 'late_dispatch_2018_pct', true], ['2018 negative reviews', 'neg_review_2018_pct', true], ['2018 pass rate', 'pass_rate_2018_pct', false]];
+    el('chartBacktest').innerHTML = '<div class="flex flex-wrap gap-3 text-xs mb-2">' + bt.map(function(b, i) {
+      return '<span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded-sm" style="background:' + tierCol[i] + '"></span>' + e(b.tier_2017) + ' (n=' + e(b.sellers) + ', 2017 PHS ' + f1(b.phs_2017) + ')</span>';
+    }).join('') + '</div>' + metrics.map(function(mt) {
+      var mx = Math.max.apply(null, bt.map(function(b) { return +b[mt[1]] || 0; }).concat([1]));
+      return '<div class="py-1"><div class="text-sm mb-1">' + mt[0] + ' <span class="text-xs muted">(' + (mt[2] ? 'lower' : 'higher') + ' is better)</span></div>' +
+        bt.map(function(b, i) {
+          return '<div class="flex items-center gap-2 my-0.5"><div class="flex-1 h-3.5 rounded overflow-hidden" style="background:var(--border)"><div class="h-full" style="width:' + ((+b[mt[1]] || 0) / mx * 100) + '%;background:' + tierCol[i] + '"></div></div><div class="w-14 text-right tabular-nums text-xs">' + f1(b[mt[1]]) + '%</div></div>';
+        }).join('') + '</div>';
+    }).join('');
+    el('btTestsTbl').innerHTML = '<thead><tr><th>Test (Top vs Bottom)</th><th class="text-right">Top</th><th class="text-right">Bottom</th><th>95% CI of diff</th><th class="text-right">p</th></tr></thead><tbody>' +
+      d.bt_tests.map(function(t) {
+        var ci = (t.diff_ci95_low == null || t.diff_ci95_low === '') ? '—' : '[' + (+t.diff_ci95_low).toFixed(3) + ', ' + (+t.diff_ci95_high).toFixed(3) + ']';
+        return '<tr><td class="wrap">' + e(t.test) + '</td><td class="text-right tabular-nums">' + (+t.top_mean).toFixed(3) + '</td><td class="text-right tabular-nums">' + (+t.bottom_mean).toFixed(3) + '</td>' +
+          '<td class="tabular-nums">' + ci + '</td><td class="text-right tabular-nums" style="color:' + (+t.p_value < 0.05 ? c.ok : c.mut) + '">' + fp(t.p_value) + '</td></tr>';
+      }).join('') + '</tbody>';
+    el('baseTbl').innerHTML = '<thead><tr><th>2018 outcome</th><th class="text-right">PHS 2017</th><th class="text-right">Defect rate 2017</th><th>Better</th></tr></thead><tbody>' +
+      d.baseline.map(function(b) {
+        return '<tr><td>' + e(b['2018 outcome']) + '</td><td class="text-right tabular-nums">' + (+b.rho_PHS_2017).toFixed(3) + '</td><td class="text-right tabular-nums">' + (+b.rho_ODR_only_2017).toFixed(3) + '</td><td>' + e(b.better_predictor) + '</td></tr>';
+      }).join('') + '</tbody>';
+    el('ewTbl').innerHTML = '<thead><tr><th>Model</th><th class="text-right">AUC</th><th class="text-right">PR-AUC</th><th class="text-right">Lift @20%</th></tr></thead><tbody>' +
+      d.ew.map(function(m) {
+        return '<tr><td class="wrap">' + e(m.model) + '</td><td class="text-right tabular-nums">' + (+m.roc_auc).toFixed(3) + '</td><td class="text-right tabular-nums">' + (+m.pr_auc).toFixed(3) + '</td><td class="text-right tabular-nums">' + (+m.lift_top20pct).toFixed(2) + 'x</td></tr>';
+      }).join('') + '</tbody>';
+    el('drivers').innerHTML = '<b>Top risk drivers:</b> ' + d.drivers.slice(0, 6).map(function(r) {
+      return e(r.feature) + ' (' + (+r.std_coefficient > 0 ? '+' : '') + (+r.std_coefficient).toFixed(2) + ')';
+    }).join(' · ');
+    el('hypTbl').innerHTML = '<thead><tr><th>Hypothesis</th><th>Effect</th><th class="text-right">t</th><th class="text-right">p</th><th>Result</th></tr></thead><tbody>' +
+      d.hyp.map(function(h) {
+        var ok = String(h.result) === 'Supported';
+        return '<tr><td class="wrap" style="min-width:220px">' + e(h.hypothesis) + '</td><td class="tabular-nums">' + e(h.effect_plain) + '</td><td class="text-right tabular-nums">' + (+h.t).toFixed(1) + '</td>' +
+          '<td class="text-right tabular-nums">' + fp(h.p_value) + '</td><td><span class="chip" style="color:' + (ok ? c.ok : c.mut) + ';border-color:' + (ok ? c.ok : c.grid) + '">' + e(h.result) + '</span></td></tr>';
+      }).join('') + '</tbody>';
+    var sigN = d.hyp_group.filter(function(g) { return isTrue(g.significant); }).length;
+    el('hypGroup').innerHTML = 'H1a (late dispatch → reviews) is significant in <b>' + sigN + ' of ' + d.hyp_group.length + '</b> peer groups: ' +
+      d.hyp_group.map(function(g) { return e(g.peer_group) + ' ' + (+g.beta_late_dispatch_total).toFixed(2) + (isTrue(g.significant) ? '*' : ''); }).join(' · ') + ' (* p < 0.05)';
+    el('stabTbl').innerHTML = '<thead><tr><th>Score</th><th class="text-right">Month-to-month rho</th><th class="text-right">Avg change</th><th class="text-right">Action flips</th></tr></thead><tbody>' +
+      d.stability.map(function(s) {
+        return '<tr><td>' + e(s.score) + '</td><td class="text-right tabular-nums">' + (+s.lag1_spearman).toFixed(3) + '</td><td class="text-right tabular-nums">' + f1(s.mean_abs_change_pts) + ' pts</td><td class="text-right tabular-nums">' + f1(s.action_flip_rate_pct) + '%</td></tr>';
+      }).join('') + '</tbody>';
+    el('sensTbl').innerHTML = '<thead><tr><th>Weight scenario</th><th class="text-right">Spearman vs base</th><th class="text-right">Actions changed</th></tr></thead><tbody>' +
+      d.sensitivity.map(function(s) {
+        return '<tr><td class="wrap">' + e(s.scenario) + '</td><td class="text-right tabular-nums">' + (+s.spearman_vs_base).toFixed(3) + '</td><td class="text-right tabular-nums">' + f1(s.actions_changed_pct) + '%</td></tr>';
+      }).join('') + '</tbody>';
+  }
+
+  function renderInsights() {
+    var d = PSPA.data, c = pspaC();
+    el('insightCards').innerHTML = d.insights.map(function(i, n) {
+      return '<div class="card"><div class="flex items-start gap-2"><span class="chip" style="color:' + c.prim + ';border-color:' + c.prim + '">' + (n + 1) + '</span><div class="font-semibold">' + e(i.finding) + '</div></div>' +
+        '<div class="text-sm muted mt-2"><b class="strong">Evidence:</b> ' + e(i.evidence) + '</div><div class="text-sm mt-1"><b>Action:</b> ' + e(i.action) + '</div></div>';
+    }).join('');
+    var sel = d.silhouette.filter(function(s) { return isTrue(s.selected); })[0] || d.silhouette[0] || {};
+    el('silNote').textContent = 'k = ' + sel.k + ' selected · silhouette ' + (+sel.silhouette).toFixed(3) + ' (profiles overlap, so treat personas as descriptive)';
+    el('personas').innerHTML = d.personas.map(function(p) {
+      return '<div class="rounded-md border p-3" style="border-color:var(--border-strong)"><div class="font-semibold text-sm">' + e(p.persona) + '</div>' +
+        '<div class="text-xs muted mb-2">' + e(p.sellers) + ' sellers · PHS ' + f1(p.avg_phs) + ' · pass ' + f1(p.pass_rate_pct) + '% · ' + f1(p.gmv_share_pct) + '% of sales</div>' +
+        PSPA_DIMK.map(function(k, i) {
+          var v = +p[k] || 0, col = v >= 55 ? c.ok : v < 40 ? c.err : c.c1;
+          return '<div class="flex items-center gap-2 text-xs my-0.5"><div class="w-20 shrink-0">' + PSPA_SHORT[i] + '</div><div class="flex-1 h-2 rounded" style="background:var(--border)"><div class="h-full rounded" style="width:' + v + '%;background:' + col + '"></div></div><div class="w-8 text-right tabular-nums">' + f1(v) + '</div></div>';
+        }).join('') +
+        '<div class="text-xs mt-2 rounded p-1.5" style="background:color-mix(in srgb, ' + c.warn + ' 12%, transparent)"><b>Playbook:</b> ' + e(p.playbook) + '</div></div>';
+    }).join('');
+  }
+</script>
