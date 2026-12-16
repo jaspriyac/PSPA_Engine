@@ -1,213 +1,30 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PSPA Partner Health Dashboard</title>
+  <title>PSPA · Partner health</title>
+  <meta name="description" content="PSPA partner health dashboard: healthy sales share, revenue at risk and the sellers that need attention.">
+  <script>
+    /* Theme before first paint: saved choice, else the OS preference. */
+    (function() {
+      var t; try { t = localStorage.getItem('pspa_theme'); } catch (x) {}
+      if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500&display=swap">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif&family=JetBrains+Mono:wght@500&family=Noto+Emoji:wght@400&display=swap">
+  <link rel="preload" as="image" href="assets/img/art/01-bruegel-hunters-in-the-snow.jpg">
+  <link rel="stylesheet" href="assets/css/app.css">
 </head>
 <body>
-  <div class="qk-stripe"><span style="background:#4285F4"></span><span style="background:#EA4335"></span><span style="background:#FBBC05"></span><span style="background:#34A853"></span></div>
-  <header class="qk-header">
-    <div class="font-bold tracking-tight">PSPA Partner Health Dashboard</div>
-  </header>
-
-  <main class="qk-main">
-    <div class="qk-page pspa-root">
-      <div class="pspa-sticky">
-      <div class="qk-toolbar flex flex-wrap items-end gap-3">
-        <div>
-          <span class="qk-label">PSPA Engine · data from pspa_analysis_data_fixed_output</span>
-          <div class="text-lg font-bold tracking-tight">Partner Health Scorecard — <span id="pspaHdrMonth">loading…</span></div>
-          <div class="text-xs muted" id="pspaHdrNote">Decisions use the 3-month PHS and 3-month standards.</div>
-        </div>
-        <div class="qk-spacer"></div>
-        <label class="text-sm flex items-center gap-2"><span class="qk-label">Month</span>
-          <select id="pspaMonth" class="qk-input text-sm" style="min-width:150px"></select>
-        </label>
-        <button type="button" id="pspaLatestBtn" class="qk-btn text-sm">Latest</button>
-        <button type="button" id="pspaRefreshBtn" class="qk-btn text-sm">Refresh data</button>
-      </div>
-
-      <div id="pspaStatus" class="text-sm muted"></div>
-
-      <div class="pspa-tabs" role="tablist">
-        <button type="button" class="tab-btn qk-btn text-sm" data-tab="exec" aria-selected="true">1 · Executive Overview</button>
-        <button type="button" class="tab-btn qk-btn text-sm" data-tab="seller" aria-selected="false">2 · Seller Comparison</button>
-        <button type="button" class="tab-btn qk-btn text-sm" data-tab="trends" aria-selected="false">3 · Trends &amp; Anomalies</button>
-        <button type="button" class="tab-btn qk-btn text-sm" data-tab="actions" aria-selected="false">4 · Action List</button>
-        <button type="button" class="tab-btn qk-btn text-sm" data-tab="proof" aria-selected="false">5 · Proof &amp; Methods</button>
-        <button type="button" class="tab-btn qk-btn text-sm" data-tab="insights" aria-selected="false">6 · Insights &amp; Personas</button>
-      </div>
-      </div>
-
-      <!-- EXECUTIVE -->
-      <section id="tab-exec" class="space-y-4">
-        <div class="text-xs muted">For: <b class="strong">Head of Marketplace</b> — "How healthy is our seller base, and how much revenue is at risk?"</div>
-        <div id="kpis" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3"></div>
-        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <div class="xl:col-span-2 card">
-            <div class="font-semibold">Healthy sales share &amp; sellers meeting standards</div>
-            <div class="text-xs muted mb-2">Shaded = 2018 test period · vertical line = selected month</div>
-            <div id="chartHealthy" class="w-full overflow-x-auto"></div>
-          </div>
-          <div class="card">
-            <div class="font-semibold">Health × Value grid</div>
-            <div class="text-xs muted mb-2">Health = 3-month PHS ≥ 50 · Value = 3-month sales ≥ 2017 peer median</div>
-            <div id="quad"></div>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div class="card">
-            <div class="font-semibold">Recommended actions</div>
-            <div class="text-xs muted mb-2">Sellers and 3-month sales per action (selected month)</div>
-            <div id="actionMix"></div>
-          </div>
-          <div class="card">
-            <div class="font-semibold">Category (peer group) health</div>
-            <div class="text-xs muted mb-2">Sellers are only compared within their own group</div>
-            <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="peerTbl"></table></div>
-          </div>
-        </div>
-        <div class="card text-sm" id="execSoWhat"></div>
-      </section>
-
-      <!-- SELLER -->
-      <section id="tab-seller" class="space-y-4 hidden">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-xs muted">For: <b class="strong">Seller Success Manager</b> — "How does this seller compare with peers, and what should we coach?"</div>
-          <label class="text-sm flex items-center gap-2">Seller
-            <select id="sellerSel" class="qk-input text-sm" style="max-width:300px"></select>
-          </label>
-        </div>
-        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <div class="card space-y-3" id="sellerCard"></div>
-          <div class="card">
-            <div class="font-semibold">5 health dimensions vs. peer average</div>
-            <div class="text-xs muted mb-1">0–100 percentile vs. 2017 peers · solid = seller, dashed = peer average for the same year</div>
-            <div id="radar" class="flex justify-center"></div>
-          </div>
-          <div class="card">
-            <div class="font-semibold">This month's rates vs. standards</div>
-            <div class="text-xs muted mb-2">The gate itself uses 3-month pooled rates</div>
-            <div id="stdCheck" class="space-y-3"></div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="font-semibold">Health score history (up to the selected month)</div>
-          <div class="text-xs muted mb-2">Monthly PHS (thin) vs. 3-month PHS used for decisions (bold) · red dots = anomaly alerts · dashed = cutoff 50</div>
-          <div id="sellerHist" class="w-full overflow-x-auto"></div>
-        </div>
-      </section>
-
-      <!-- TRENDS -->
-      <section id="tab-trends" class="space-y-4 hidden">
-        <div class="text-xs muted">For: <b class="strong">Managers &amp; Ops</b> — "What changed, and is it the seller or the carrier?"</div>
-        <div class="card">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="font-semibold">Marketplace defect drivers by month</div>
-            <div id="trendLegend" class="flex flex-wrap gap-3 text-xs"></div>
-          </div>
-          <div class="text-xs muted mb-2">Seller-controlled (late dispatch) vs. carrier-driven (late delivery). Red markers: known events.</div>
-          <div id="chartTrends" class="w-full overflow-x-auto"></div>
-        </div>
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div class="card">
-            <div class="font-semibold">Anomaly alerts per month</div>
-            <div class="text-xs muted mb-2">% of scored sellers flagged · selected month outlined</div>
-            <div id="chartAnom" class="w-full overflow-x-auto"></div>
-          </div>
-          <div class="card text-sm space-y-2" id="trendNotes"></div>
-        </div>
-      </section>
-
-      <!-- ACTIONS -->
-      <section id="tab-actions" class="space-y-4 hidden">
-        <div class="text-xs muted">For: <b class="strong">Seller Quality / Compliance</b> — "Who should we act on, and why?"</div>
-        <div class="flex flex-wrap items-center gap-3 text-sm">
-          <label class="flex items-center gap-2">Action
-            <select id="fAction" class="qk-input text-sm"><option value="">All</option></select></label>
-          <label class="flex items-center gap-2">Peer group
-            <select id="fPeer" class="qk-input text-sm"><option value="">All</option></select></label>
-          <span id="fCount" class="text-xs muted"></span>
-        </div>
-        <div class="card">
-          <div class="font-semibold" id="watchTitle">Action list</div>
-          <div class="text-xs muted mb-2" id="watchNote"></div>
-          <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="watchTbl"></table></div>
-        </div>
-      </section>
-
-      <!-- PROOF -->
-      <section id="tab-proof" class="space-y-4 hidden">
-        <div class="text-xs muted">For: <b class="strong">Mentor / Analytics reviewers</b> — "Does the score actually work?" (whole-period results)</div>
-        <div class="card">
-          <div class="font-semibold mb-2">Engine checks vs. PRD targets</div>
-          <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="summaryTbl"></table></div>
-        </div>
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div class="card">
-            <div class="font-semibold">Backtest: 2017 score tier → 2018 results</div>
-            <div class="text-xs muted mb-2">Sellers with ≥ 3 scorable months in 2017, split into thirds by 2017 PHS</div>
-            <div id="chartBacktest"></div>
-            <div class="overflow-x-auto mt-3"><table class="tbl w-full text-sm" id="btTestsTbl"></table></div>
-          </div>
-          <div class="space-y-4">
-            <div class="card">
-              <div class="font-semibold">PHS vs. defect-rate-only baseline</div>
-              <div class="text-xs muted mb-2">Rank correlation of each 2017 measure with 2018 outcomes (higher = better predictor)</div>
-              <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="baseTbl"></table></div>
-            </div>
-            <div class="card">
-              <div class="font-semibold">Early-warning model (2018 test)</div>
-              <div class="text-xs muted mb-2">Target: any monthly breach next month</div>
-              <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="ewTbl"></table></div>
-              <div class="text-xs muted mt-2" id="drivers"></div>
-              <div id="ewDispatchWrap" class="hidden mt-3">
-                <div class="font-semibold text-sm">Dispatch-breach model (2018 test)</div>
-                <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="ewDispatchTbl"></table></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div class="card">
-            <div class="font-semibold">What drives performance (H1–H3)</div>
-            <div class="text-xs muted mb-2">OLS with peer-group fixed effects, standard errors clustered by seller</div>
-            <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="hypTbl"></table></div>
-            <div class="text-xs muted mt-2" id="hypGroup"></div>
-          </div>
-          <div class="card">
-            <div class="font-semibold">Robustness: stability &amp; weight sensitivity</div>
-            <div class="overflow-x-auto"><table class="tbl w-full text-sm mb-3" id="stabTbl"></table></div>
-            <div class="overflow-x-auto"><table class="tbl w-full text-sm" id="sensTbl"></table></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- INSIGHTS -->
-      <section id="tab-insights" class="space-y-4 hidden">
-        <div class="text-xs muted">For: <b class="strong">Everyone</b> — engine findings written as finding → evidence → action</div>
-        <div id="insightCards" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-        <div class="card">
-          <div class="font-semibold">Seller personas (K-Means on 5 dimensions)</div>
-          <div class="text-xs muted mb-2" id="silNote"></div>
-          <div id="personas" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
-        </div>
-      </section>
-    </div>
-  </main>
-
-  <footer class="qk-footer">
-    Static GitHub Pages build of the PSPA Partner Health Dashboard (originally an Apps Script web app).
-    Data: <code>data/pspa.json</code>, exported from the <i>pspa_analysis_data_fixed_output</i> Google Sheet.
-  </footer>
-
-  <script src="assets/config.js"></script>
-  <script src="assets/data.js"></script>
-  <script src="assets/app.js"></script>
+  <div id="app"></div>
+  <noscript><p style="padding:24px">This dashboard needs JavaScript enabled.</p></noscript>
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/motion.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/app.js"></script>
 </body>
 </html>

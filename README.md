@@ -1,127 +1,41 @@
-# PSPA Partner Health Dashboard — GitHub Pages version
+# PSPA · Partner health
 
-This is a static website version of the **PSPA Partner Health Dashboard**
-Apps Script web app. It shows the same six tabs (Executive Overview,
-Seller Comparison, Trends & Anomalies, Action List, Proof & Methods,
-Insights & Personas). The data comes from the
-`pspa_analysis_data_fixed_output` Google Sheet.
+A static website for the PSPA seller-health engine. It runs on GitHub Pages and needs no server.
 
-It does not need a server, a build step, or Apps Script. GitHub Pages
-serves the files as they are.
+**Flow**
+1. **Splash and sign-in.** Public-domain European landscape paintings change in the background (with a pause button). An opaque panel in the centre has two tabs:
+   - **Existing user:** enter a work email to open the dashboard.
+   - **New user:** go to **Consult us**.
+2. **Consult us.** A short form: name, work email, company, role, what you want to know, and a message.
+3. **App (after sign-in):** a **left sidebar** with:
+   - **Tabs:** Overview · Seller health · Categories.
+   - **Filters:** month, category, **vendor (seller) search** and status (all, breach, at risk, healthy).
+   - **Display:** ₹ / $ and light / dark.
+   - **Links:** Account · Consult us · Feedback · Ask AI (soon) · sign out.
 
+   Picking a vendor turns the Overview scorecards into that seller's own scorecard. **Seller health** is an endless-scroll list of every seller, with summary cards that follow the filters.
+4. **Overview tab (no vendor selected):**
+   - **North star:** healthy sales share, with its target and trend.
+   - **Four key numbers:** sales at risk, expected risk next month, sellers meeting standards, and sellers below standard.
+   - **Four plain-language insights.**
+   - **Trend chart and category table.**
+   - **"Sellers that need attention":** each row opens a drawer with the reason and the next step.
+   - **Controls:** month and category filters, a ₹ / $ currency switch, a light / dark theme toggle, and an Ask AI button (coming soon).
+
+**Settings (`assets/js/config.js`)**
+- `INR_PER_BRL`, `INR_PER_USD`: currency conversion. The source data is in R$. The values in the file are **example rates**; set your own.
+- `NORTH_STAR_TARGET`: the target for healthy sales share (default 85%).
+- `CONSULT_FORM_ENDPOINT` or `CONSULT_EMAIL`: where consult requests go. If both are empty, the form says it isn't connected yet and sends nothing.
+- `FEEDBACK_ENDPOINT` or `FEEDBACK_EMAIL`: where feedback goes. If both are empty, the consult settings are used.
+- `ALLOWED_EMAIL_DOMAINS`: optionally limit who can open the dashboard. This is a convenience, **not security**: the site is public.
+- `DATA_SOURCE`: `local` (`data/pspa.json`) or `sheet` (a public Google Sheet).
+
+**Files**
 ```
-index.html                  page layout (the 6 tabs)
-assets/config.js            settings: data source, sheet ID, tab names  <- edit this
-assets/data.js              loads the sheet data and does the calculations (was Pspa.js)
-assets/app.js               charts and tables (was PspaJs.html + PspaProofJs.html)
-assets/styles.css           styling
-data/pspa.json              data snapshot exported from the Google Sheet
-scripts/xlsx_to_json.py     turns a downloaded .xlsx of the sheet into data/pspa.json
-apps_script_original/       backup of the original Apps Script code (not used by the site)
-.nojekyll                   tells GitHub Pages to serve files as-is
+index.html  assets/css/app.css  assets/js/{config,data,app,motion}.js
+assets/img/art/   paintings + CREDITS.md
+data/pspa.json    data snapshot
+scripts/xlsx_to_json.py   rebuild pspa.json from the sheet export
+agent/            optional AI back end for later
 ```
-
----
-
-## Part 1 — Put the files in your GitHub repo (one time)
-
-### Option A: GitHub website (no git needed)
-
-1. Open your repo on github.com.
-2. Click **Add file → Upload files**.
-3. Drag in **everything inside** the `pspa-dashboard/` folder: `index.html`,
-   `.nojekyll`, and the `assets/`, `data/`, `scripts/` folders.
-   * `index.html` needs to be at the **top level of the repo**, or at the top
-     level of a `docs/` folder (see step 6 below).
-   * Your file manager may hide `.nojekyll`. If it's missing after upload, click
-     **Add file → Create new file**, name it `.nojekyll`, leave it empty, and
-     commit.
-4. Click **Commit changes**.
-
-### Option B: git command line
-
-```bash
-git clone https://github.com/<you>/<your-repo>.git
-cd <your-repo>
-# copy the contents of pspa-dashboard/ here (or into a docs/ folder)
-cp -r /path/to/pspa-dashboard/. .
-git add .
-git commit -m "Add PSPA dashboard (GitHub Pages)"
-git push
-```
-
-## Part 2 — Turn on GitHub Pages (one time)
-
-5. In the repo, go to **Settings → Pages**.
-6. Under **Build and deployment**:
-   * **Source:** `Deploy from a branch`
-   * **Branch:** `main`, folder `/ (root)`. If you put the files in `docs/`,
-     pick `/docs` instead.
-   * Click **Save**.
-7. Wait about 1–2 minutes and refresh the page. GitHub shows
-   **"Your site is live at `https://<you>.github.io/<your-repo>/`"**.
-8. Open that link. The dashboard loads with the latest month selected.
-
-You can link to a tab directly, for example
-`https://<you>.github.io/<your-repo>/#actions`.
-
-## Part 3 — Update the data when the sheet changes
-
-The site reads `data/pspa.json`, which is a snapshot of the sheet. To refresh it:
-
-1. Open the sheet and choose **File → Download → Microsoft Excel (.xlsx)**.
-2. Run this from the repo folder (needs Python 3, no packages to install):
-
-   ```bash
-   python3 scripts/xlsx_to_json.py ~/Downloads/pspa_analysis_data_fixed_output.xlsx
-   ```
-
-   It prints one line per tab and writes `data/pspa.json`.
-3. Commit and push `data/pspa.json`. On the website, use **Add file → Upload
-   files** and upload the new `data/pspa.json` into the `data` folder. Pages
-   redeploys within a minute or two.
-
-> If you don't have Python, give the `.xlsx` to anyone who does, or run the
-> script in Cloud Shell or Colab. It uses only the Python standard library.
-
-## Optional — Read the Google Sheet live
-
-In `assets/config.js`, set `DATA_SOURCE: 'sheet'`, or add `?source=sheet` to
-the URL. The page then fetches each tab straight from the sheet with the
-`gviz` CSV endpoint.
-
-This only works if **people who aren't signed in can read the sheet**: either
-File → Share → Publish to web, or "Anyone with the link". Corporate google.com
-sheets normally block this. If the sheet can't be read, the page shows an
-error, and you should go back to `'local'`.
-
-## Running it on your own computer
-
-```bash
-cd pspa-dashboard
-python3 -m http.server 8000
-# open http://localhost:8000
-```
-
-Opening `index.html` directly with `file://` won't work, because browsers block
-`fetch()` of `data/pspa.json` from local files.
-
-## Differences from the Apps Script version
-
-The new sheet uses `pspa_*` tabs. The original script read `engine_*` tabs.
-The site accepts **both** sets of names (see `TABS` in `assets/config.js`), and
-it handles these column differences:
-
-| Original (`engine_*`) | New sheet (`pspa_*`) | What the site does |
-|---|---|---|
-| `trend` | `trend_label` | reads either |
-| `breach_prob_next_month`, `expected_sales_at_risk_brl` | `pred_overall_risk_prob`, `expected_gmv_at_risk_brl` | reads either |
-| `health_tier` / `value_tier` | not present | computes them: Health = 3-mo PHS ≥ 50, Value = 3-mo sales ≥ peer median for that month |
-| per-seller `order_defect_rate`, `late_dispatch_rate`, `negative_review_rate`, `avg_review_score`, `dispatch_days_median`, `freight_share` | not present | Seller tab shows pass/breach/borderline status instead of rate bars; review and dispatch time show "—" |
-| `marketplace_month` tab (late dispatch / negative review trend lines) | not present | Trends chart shows defect rate and late delivery only |
-| `engine_early_warning` | `pspa_early_warning_overall` + `pspa_early_warning_dispatch` | shows both tables |
-| action `Coach Urgently` | `Coach Urgently (Sales at Risk)` | treated as the same action |
-
-The month picker lists the months that have seller-level scores
-(2018-01 … 2018-08). The trend charts still show every month in
-`pspa_exec_monthly` (2017-01 onwards).
+Painting credits are in `assets/img/art/CREDITS.md`. The motion curves come from OpenDesign v0.27.4 (Apache-2.0).
