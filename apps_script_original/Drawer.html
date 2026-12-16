@@ -1,0 +1,32 @@
+<!--
+  Drawer -- slide-over record detail.
+
+  All positioning lives in .qk-drawer / .qk-drawer-overlay. Open and close by
+  toggling the `open` class on BOTH elements; this file deliberately carries no
+  inline fixed/transform/z-index, because a component that restates its own
+  positioning is a component that will disagree with the next one.
+-->
+<div id="detailsDrawerOverlay" class="qk-drawer-overlay" onclick="closeDetailsDrawer()"></div>
+
+<div id="detailsDrawer" class="qk-drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+  <div class="flex items-center justify-between shrink-0"
+       style="padding:24px;border-bottom:1px solid var(--border)">
+    <div>
+      <span class="qk-label" id="drawerSubtitle">Record details</span>
+      <h3 class="text-lg font-bold leading-tight" id="drawerTitle" style="color:var(--text)">Inspect record</h3>
+    </div>
+    <button onclick="closeDetailsDrawer()" class="qk-btn" style="padding:8px" aria-label="Close">
+      <svg class="qk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <div class="flex-1 overflow-y-auto" style="padding:24px" id="drawerBody">
+    <!-- Populated by the client controller. -->
+  </div>
+
+  <div class="flex items-center justify-end gap-3 shrink-0"
+       style="padding:16px;border-top:1px solid var(--border)">
+    <button onclick="closeDetailsDrawer()" class="qk-btn">Close</button>
+    <button id="drawerSaveBtn" onclick="saveDrawerEdits()" class="qk-btn qk-btn-primary">Save changes</button>
+  </div>
+</div>
